@@ -26,7 +26,7 @@ from .resources.templates import Templates
 
 DEFAULT_BASE_URL = "https://api.quolle.com"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 
 
