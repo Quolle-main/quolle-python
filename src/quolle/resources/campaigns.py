@@ -1,0 +1,155 @@
+"""Marketing campaigns (the API's /v1/broadcasts). Needs a full-access API key."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+
+from ._util import UNSET, body, nullable, q
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..client import Quolle
+
+RecipientFilter = Literal[
+    "all", "delivered", "opened", "not_opened", "clicked", "bounced", "unsubscribed", "skipped"
+]
+
+
+def _message(
+    list_id: str,
+    from_: str,
+    subject: str,
+    html: str,
+    name: Optional[str],
+    reply_to: Optional[str],
+    topic_id: Any,
+    segment_id: Any,
+) -> Dict[str, Any]:
+    return {
+        **body(listId=list_id, **{"from": from_}, subject=subject, html=html, name=name, replyTo=reply_to),
+        **nullable(topicId=topic_id, segmentId=segment_id),
+    }
+
+
+class Campaigns:
+    """Campaigns to a contact list (``client.campaigns``). They need a marketing plan
+    and an approved account. Unsubscribed, bounced and complained addresses, and
+    topic opt-outs, are left out automatically."""
+
+    def __init__(self, client: "Quolle") -> None:
+        self._client = client
+
+    def list(self) -> List[Dict[str, Any]]:
+        """Campaigns, newest first, with delivery and engagement counts."""
+        return self._client.call("GET", "/v1/broadcasts").get("broadcasts", [])
+
+    def create(
+        self,
+        list_id: str,
+        from_: str,
+        subject: str,
+        html: str,
+        *,
+        name: Optional[str] = None,
+        reply_to: Optional[str] = None,
+        topic_id: Any = UNSET,
+        segment_id: Any = UNSET,
+        scheduled_at: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send a campaign now, or at ``scheduled_at`` (ISO 8601).
+
+        ``topic_id`` leaves out people who opted out of that topic; ``segment_id``
+        sends only to the list's contacts matching that segment. Pass
+        ``idempotency_key`` so a retried call can't send it twice.
+        """
+        payload = _message(list_id, from_, subject, html, name, reply_to, topic_id, segment_id)
+        if scheduled_at is not None:
+            payload["scheduledAt"] = scheduled_at
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._client.call("POST", "/v1/broadcasts", json=payload, headers=headers)
+
+    def get(self, campaign_id: str) -> Dict[str, Any]:
+        """One campaign with its ``stats``, ``dispatch`` and per-recipient activity."""
+        return self._client.call("GET", f"/v1/broadcasts/{q(campaign_id)}")
+
+    def cancel(self, campaign_id: str) -> Dict[str, Any]:
+        """Cancel a draft, scheduled or sending campaign. ``stopped`` is how many won't be mailed."""
+        return self._client.call("POST", f"/v1/broadcasts/{q(campaign_id)}/cancel")
+
+    def preflight(
+        self,
+        list_id: str,
+        from_: str,
+        subject: str,
+        html: str,
+        *,
+        topic_id: Any = UNSET,
+        segment_id: Any = UNSET,
+    ) -> Dict[str, Any]:
+        """Check a campaign before sending: ``ok``, and ``issues`` such as an unverified
+        From domain or an unknown merge tag."""
+        payload = _message(list_id, from_, subject, html, None, None, topic_id, segment_id)
+        return self._client.call("POST", "/v1/broadcasts/preflight", json=payload)
+
+    def preview(self, list_id: str, *, topic_id: Any = UNSET, segment_id: Any = UNSET) -> Dict[str, Any]:
+        """How many people a campaign would actually reach (``recipientCount``, ``sample``)."""
+        payload = {"listId": list_id, **nullable(topicId=topic_id, segmentId=segment_id)}
+        return self._client.call("POST", "/v1/broadcasts/preview", json=payload)
+
+    def test(
+        self,
+        to: str,
+        list_id: str,
+        from_: str,
+        subject: str,
+        html: str,
+        *,
+        name: Optional[str] = None,
+        reply_to: Optional[str] = None,
+        topic_id: Any = UNSET,
+        segment_id: Any = UNSET,
+    ) -> Dict[str, Any]:
+        """Send one test copy to ``to`` (an address on your account or team)."""
+        payload = {"to": to, **_message(list_id, from_, subject, html, name, reply_to, topic_id, segment_id)}
+        return self._client.call("POST", "/v1/broadcasts/test", json=payload)
+
+    def recipients(
+        self,
+        campaign_id: str,
+        *,
+        filter: Optional[RecipientFilter] = None,
+        q: Optional[str] = None,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """A campaign's ``recipients``, filtered and paged (default 100, at most 500)."""
+        query = {"filter": filter, "q": q, "cursor": cursor, "limit": limit}
+        return self._client.call("GET", f"/v1/broadcasts/{_q(campaign_id)}/recipients", query=query)
+
+    def recipient(self, campaign_id: str, recipient_id: str) -> Dict[str, Any]:
+        """One recipient's activity on a campaign."""
+        return self._client.call("GET", f"/v1/broadcasts/{_q(campaign_id)}/recipients/{_q(recipient_id)}")
+
+    def export_recipients(self, campaign_id: str, *, filter: Optional[RecipientFilter] = None) -> str:
+        """A campaign's recipients as CSV text, e.g. ``filter="not_opened"`` for a resend list."""
+        return self._client.call(
+            "GET",
+            f"/v1/broadcasts/{_q(campaign_id)}/recipients/export",
+            query={"filter": filter},
+            response="text",
+        )
+
+    def send_time_insights(
+        self, *, campaign_id: Optional[str] = None, days: Optional[int] = None, tz: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """When your marketing mail gets opened, by day and hour, to choose a send time."""
+        query = {"campaignId": campaign_id, "days": days, "tz": tz}
+        return self._client.call("GET", "/v1/broadcasts/insights/send-time", query=query)
+
+    def plan_usage(self) -> Dict[str, Any]:
+        """Marketing plan, contact and monthly send usage."""
+        return self._client.call("GET", "/v1/broadcasts/plan/usage")
+
+
+# `recipients()` takes a search argument named `q`, which hides the path helper.
+_q = q

@@ -3,19 +3,30 @@
 from __future__ import annotations
 
 import json as _json
+import mimetypes
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional
+import uuid
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
+from urllib.parse import urlencode
 
 from .errors import QuolleError
 from .resources.emails import Emails  # noqa: F401  (re-exported via self.emails)
 from .resources.webhooks import Webhooks
 from .resources.domains import Domains
 from .resources.api_keys import ApiKeys
+from .resources.contacts import Contacts
+from .resources.segments import Segments
+from .resources.topics import Topics
+from .resources.suppressions import Suppressions
+from .resources.blocklist import Blocklist
+from .resources.campaigns import Campaigns
+from .resources.automations import Automations
+from .resources.templates import Templates
 
 DEFAULT_BASE_URL = "https://api.quolle.com"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 
 
@@ -64,6 +75,22 @@ class Quolle:
         self.domains = Domains(self)
         #: API keys (needs a full-access key).
         self.api_keys = ApiKeys(self)
+        #: Contacts on lists, CSV import; lists are ``contacts.lists``.
+        self.contacts = Contacts(self)
+        #: Saved audience rules.
+        self.segments = Segments(self)
+        #: Kinds of mail a contact can opt out of one at a time.
+        self.topics = Topics(self)
+        #: Addresses Quolle won't mail.
+        self.suppressions = Suppressions(self)
+        #: Addresses and domains you never want to mail.
+        self.blocklist = Blocklist(self)
+        #: Marketing campaigns (the API's ``/v1/broadcasts``).
+        self.campaigns = Campaigns(self)
+        #: Automations: a trigger, then emails, waits and branches.
+        self.automations = Automations(self)
+        #: Email templates.
+        self.templates = Templates(self)
 
     # -- Internal request helper ------------------------------------------------
 
@@ -74,7 +101,26 @@ class Quolle:
         body: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """Perform an authenticated request and return the decoded JSON body.
+        """A JSON request to any API path. Kept for code that calls it directly."""
+        return self.call(method, path, json=body, headers=headers)
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        form: Optional[Mapping[str, Union[str, Tuple[str, bytes, str]]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        response: str = "json",
+    ) -> Any:
+        """Perform an authenticated request to any API path.
+
+        ``json`` is sent as a JSON body; ``form`` as multipart/form-data, where a
+        value is a string field or a ``(filename, bytes, content_type)`` file.
+        ``query`` becomes the query string (``None`` values are left out).
+        ``response="text"`` returns the raw body (e.g. CSV) instead of parsed JSON.
 
         Transient failures (HTTP 429 and 5xx, plus network errors) are retried
         with exponential backoff, honoring the ``Retry-After`` header on 429.
@@ -90,13 +136,19 @@ class Quolle:
         """
         import time as _time
 
-        url = f"{self.base_url}{path}"
-        data = _json.dumps(body).encode("utf-8") if body is not None else None
+        params = {k: _query_value(v) for k, v in (query or {}).items() if v is not None}
+        url = f"{self.base_url}{path}" + (f"?{urlencode(params)}" if params else "")
+
+        if form is not None:
+            data, content_type = _multipart(form)
+        else:
+            data = _json.dumps(json).encode("utf-8") if json is not None else None
+            content_type = "application/json"
 
         req_headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Content-Type": content_type,
+            "Accept": "text/csv, text/plain, */*" if response == "text" else "application/json",
             "User-Agent": f"quolle-python/{__version__}",
         }
         if headers:
@@ -119,6 +171,8 @@ class Quolle:
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read().decode("utf-8")
+                if response == "text":
+                    return raw
                 if not raw:
                     return {}
                 try:
@@ -168,3 +222,31 @@ class Quolle:
             except (TypeError, ValueError):
                 pass
         return min(0.5 * (2 ** attempt), 8.0) + random.uniform(0, 0.25)
+
+
+def _query_value(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+def _multipart(form: Mapping[str, Union[str, Tuple[str, bytes, str]]]) -> Tuple[bytes, str]:
+    """Encode ``form`` as multipart/form-data. Returns the body and its Content-Type."""
+    boundary = f"quolle-{uuid.uuid4().hex}"
+    out = bytearray()
+    for name, value in form.items():
+        out += f"--{boundary}\r\n".encode()
+        if isinstance(value, tuple):
+            filename, content, ctype = value
+            ctype = ctype or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            out += (
+                f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                f"Content-Type: {ctype}\r\n\r\n"
+            ).encode()
+            out += content
+        else:
+            out += f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
+            out += str(value).encode("utf-8")
+        out += b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out), f"multipart/form-data; boundary={boundary}"
