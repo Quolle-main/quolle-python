@@ -193,6 +193,122 @@ quolle.webhooks.test(hook["id"])
 for d in quolle.webhooks.deliveries(hook["id"], status="failed"):
     quolle.webhooks.redeliver(hook["id"], d["id"])
 new_secret = quolle.webhooks.rotate_secret(hook["id"])["secret"]
+
+# Tracking
+quolle.domains.set_tracking(created["domain"]["id"], True)
+quolle.domains.set_tracking_domain(created["domain"]["id"], "links.example.com")   # then verify_tracking_domain()
+```
+
+## Contacts and lists
+
+Everything from here on also needs a full-access key. Arguments are snake_case; results are the API's JSON as dicts, so their keys are camelCase.
+
+```python
+lst = quolle.contacts.lists.create("Newsletter")
+quolle.contacts.lists.update(lst["id"], double_opt_in=True, double_opt_in_from="Acme <hello@mail.example.com>")
+
+quolle.contacts.create(lst["id"], "ada@example.com", first_name="Ada", metadata={"plan": "pro"})
+page = quolle.contacts.list(lst["id"], page=1, limit=100)      # page["contacts"], page["pagination"]
+
+# Import a CSV. `consent` says how these people agreed to hear from you, and is
+# required: bought, rented or scraped lists can't be imported. Extra columns
+# become custom fields.
+result = quolle.contacts.import_csv(
+    lst["id"],
+    "customers.csv",            # a path, or the file's contents as bytes
+    consent="customers",        # signup_form | customers | event | other_opt_in
+    typos="fix",                # gamil.com -> gmail.com (default: skip them)
+)
+print(result["message"])
+
+# A sign-up form for your website
+form = quolle.contacts.lists.set_signup_form(lst["id"], enabled=True, origins=["https://example.com"])
+print(form["embedHtml"])
+```
+
+Segments, topics, suppressions and the blocklist work the same way:
+
+```python
+pro = quolle.segments.create("Pro", {...})      # see quolle.segments.fields() for what a rule can test
+quolle.segments.preview(pro["rule"])            # {"total": …, "sample": […]}
+
+quolle.topics.create("Product news")            # kinds of mail a contact can opt out of
+quolle.suppressions.create("bounced@example.com")
+quolle.blocklist.create("competitor.example")   # an address or a whole domain
+```
+
+## Campaigns
+
+Marketing campaigns to a list (the API's `/v1/broadcasts`). They need a marketing plan and an approved account. Unsubscribed, bounced and complained addresses, and topic opt-outs, are left out automatically.
+
+```python
+draft = dict(list_id=lst["id"], from_="Acme <news@mail.example.com>", subject="Hi {{firstName}}", html="<p>…</p>")
+
+check = quolle.campaigns.preflight(**draft)                    # check["ok"], check["issues"]
+reach = quolle.campaigns.preview(lst["id"], segment_id=pro["id"])
+quolle.campaigns.test("me@example.com", **draft)
+
+sent = quolle.campaigns.create(
+    **draft,
+    segment_id=pro["id"],
+    scheduled_at="2027-01-05T09:00:00Z",
+    idempotency_key="jan-newsletter",                          # a retry can't send it twice
+)
+
+campaign = quolle.campaigns.get(sent["id"])                    # stats, dispatch, recipients
+csv_text = quolle.campaigns.export_recipients(sent["id"], filter="not_opened")
+quolle.campaigns.cancel(sent["id"])
+```
+
+## Automations
+
+```python
+sender = "Acme <hello@mail.example.com>"
+welcome = quolle.automations.create(
+    "Welcome series",
+    steps=[
+        {"key": "start", "type": "trigger", "config": {"on": "list", "listId": lst["id"]}},   # or on: event / date
+        {"key": "hello", "type": "send_email", "config": {"template": "welcome", "from": sender}},
+        {"key": "wait", "type": "delay", "config": {"duration": "2d"}},
+        {"key": "tips", "type": "send_email", "config": {"template": "getting-started", "from": sender}},
+    ],
+    connections=[
+        {"from": "start", "to": "hello"},
+        {"from": "hello", "to": "wait"},
+        {"from": "wait", "to": "tips"},
+    ],
+)
+quolle.automations.test(welcome["id"], email="me@example.com", send_to_me=True)
+quolle.automations.enable(welcome["id"])
+
+running = quolle.automations.runs(welcome["id"], status="running")
+quolle.automations.disable(welcome["id"])        # runs in progress finish
+```
+
+Step types: `trigger`, `delay`, `send_email`, `condition`, `wait_for_event`, `contact_update`, `contact_delete`, `add_to_topic`, `add_to_list` and `webhook`. For the more involved ones (conditions, webhooks), build the automation in the dashboard and `get()` it to see the config it uses.
+
+## Templates
+
+```python
+quolle.templates.create(
+    "welcome",                                   # slug: what you send with
+    "Welcome",                                   # name
+    "Welcome, {{name}}",                         # subject
+    "<p>Hi {{name}}, thanks for joining.</p>",   # Handlebars, checked when saved
+)
+quolle.emails.send(from_="Acme <hello@mail.example.com>", to="ada@example.com", template="welcome", variables={"name": "Ada"})
+
+tpl = next(t for t in quolle.templates.list() if t["slug"] == "welcome")
+quolle.templates.update(tpl["id"], subject="Welcome aboard, {{name}}")
+history = quolle.templates.versions(tpl["id"])
+```
+
+## Anything else
+
+`quolle.call(method, path, json=…, query=…)` reaches any API route with the same authentication, retries and errors:
+
+```python
+usage = quolle.call("GET", "/v1/usage")
 ```
 
 ## Automatic retries
