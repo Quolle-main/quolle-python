@@ -93,9 +93,15 @@ class Contacts:
         last_name: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Add a contact to a list. An address already on the account is added to
-        the list and returned with ``duplicate: True``. ``metadata`` holds custom
-        fields, usable in segments and merge tags."""
+        """Add a contact to a list. ``metadata`` holds custom fields, usable in
+        segments and merge tags.
+
+        Returns the contact when the call added it (new, or an existing contact
+        joining this list). An address already on this list is left as it is
+        and comes back as ``{"duplicate": True, "contact": {...}}``. A likely
+        mistyped address (gamil.com) is still added, with a ``warning`` dict:
+        ``code``, ``message``, ``suggestion``, ``confidence``.
+        """
         payload = body(email=email, firstName=first_name, lastName=last_name, metadata=metadata)
         return self._client.call("POST", f"/v1/contacts/{q(list_id)}", json=payload)
 
