@@ -275,9 +275,10 @@ def server():
         def _answer(self):
             length = int(self.headers.get("Content-Length") or 0)
             seen.update(method=self.command, path=self.path, type=self.headers.get("Content-Type"),
-                        auth=self.headers.get("Authorization"), body=self.rfile.read(length))
+                        auth=self.headers.get("Authorization"), accept=self.headers.get("Accept"),
+                        body=self.rfile.read(length))
             status, ctype, payload = srv.reply
-            data = payload.encode()
+            data = payload if isinstance(payload, bytes) else payload.encode()
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
@@ -342,3 +343,35 @@ def test_export_error_is_still_a_quolle_error(server):
     with pytest.raises(QuolleError) as err:
         server.client.campaigns.export_recipients("nope")
     assert err.value.code == "not_found"
+
+
+# ── Held campaigns, links, the report and templates ──────────────────────────
+
+def test_resume_links_and_from_template_routes(calls):
+    q = client()
+    q.campaigns.resume("b1")
+    q.campaigns.links("b1")
+    q.campaigns.from_template("tpl 1")
+    q.campaigns.create("l1", "news@mail.acme.com", "Hi", "<p>Hi</p>", template_id="tpl_1")
+    assert [c["line"] for c in calls] == [
+        "POST /v1/broadcasts/b1/resume",
+        "GET /v1/broadcasts/b1/links",
+        "GET /v1/broadcasts/from-template/tpl%201",
+        "POST /v1/broadcasts",
+    ]
+    assert calls[3]["body"]["templateId"] == "tpl_1"
+
+
+def test_report_returns_the_file_bytes_untouched(server):
+    pdf = b"%PDF-1.7\n\x00\xff\x10 binary"
+    server.reply = (200, "application/pdf", pdf)
+    assert server.client.campaigns.report("b1", format="xlsx", tz="Europe/London") == pdf
+    assert server.seen["path"] == "/v1/broadcasts/b1/report?format=xlsx&tz=Europe%2FLondon"
+    assert server.seen["accept"] == "*/*"
+
+
+def test_a_refused_resume_says_why(server):
+    server.reply = (402, "application/json", json.dumps({"code": "subscription_past_due", "error": "Pay first"}))
+    with pytest.raises(QuolleError) as err:
+        server.client.campaigns.resume("b1")
+    assert (err.value.code, err.value.status_code) == ("subscription_past_due", 402)

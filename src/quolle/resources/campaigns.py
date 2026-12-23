@@ -54,27 +54,71 @@ class Campaigns:
         topic_id: Any = UNSET,
         segment_id: Any = UNSET,
         scheduled_at: Optional[str] = None,
+        template_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Send a campaign now, or at ``scheduled_at`` (ISO 8601).
 
         ``topic_id`` leaves out people who opted out of that topic; ``segment_id``
-        sends only to the list's contacts matching that segment. Pass
-        ``idempotency_key`` so a retried call can't send it twice.
+        sends only to the list's contacts matching that segment. ``template_id``
+        records the saved template it started from (see :meth:`from_template`);
+        the ``html`` passed is what's sent. Pass ``idempotency_key`` so a retried
+        call can't send it twice.
         """
         payload = _message(list_id, from_, subject, html, name, reply_to, topic_id, segment_id)
         if scheduled_at is not None:
             payload["scheduledAt"] = scheduled_at
+        if template_id is not None:
+            payload["templateId"] = template_id
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._client.call("POST", "/v1/broadcasts", json=payload, headers=headers)
 
     def get(self, campaign_id: str) -> Dict[str, Any]:
-        """One campaign with its ``stats``, ``dispatch`` and per-recipient activity."""
+        """One campaign with its ``stats``, ``dispatch`` and per-recipient activity.
+
+        ``hold`` (also on :meth:`list`) says why a campaign is held, or why a due
+        scheduled one is waiting: ``{"code", "message", "resumable"}``, else None.
+        ``sourceTemplate`` is the saved template it started from, if any.
+        """
         return self._client.call("GET", f"/v1/broadcasts/{q(campaign_id)}")
 
     def cancel(self, campaign_id: str) -> Dict[str, Any]:
-        """Cancel a draft, scheduled or sending campaign. ``stopped`` is how many won't be mailed."""
+        """Cancel a draft, scheduled, sending or held campaign. ``stopped`` is how many won't be mailed."""
         return self._client.call("POST", f"/v1/broadcasts/{q(campaign_id)}/cancel")
+
+    def resume(self, campaign_id: str) -> Dict[str, Any]:
+        """Send the rest of a campaign your account stopped part-way (``hold["resumable"]``).
+
+        Once the marketing plan is paid or upgraded, or the sending domain verifies
+        again. The plan, limits and domain are checked again for everyone still
+        waiting; if one still stands this raises :class:`QuolleError` with that
+        ``code`` (e.g. ``subscription_past_due``). A campaign Quolle held raises
+        403: contact support, or cancel it. Returns ``{"message", "remaining"}``.
+        """
+        return self._client.call("POST", f"/v1/broadcasts/{q(campaign_id)}/resume")
+
+    def links(self, campaign_id: str) -> Dict[str, Any]:
+        """Which links readers clicked, most clicked first: ``{"links", "people", "clicks", "since"}``."""
+        return self._client.call("GET", f"/v1/broadcasts/{q(campaign_id)}/links")
+
+    def report(self, campaign_id: str, *, format: Literal["pdf", "xlsx"] = "pdf", tz: Optional[str] = None) -> bytes:
+        """The campaign report as file bytes: a PDF, or an Excel workbook (``format="xlsx"``)
+        that adds every recipient (up to 50,000). Times in ``tz`` (IANA, default
+        Africa/Lagos). Limited to 30 reports an hour per account.
+
+            open("report.pdf", "wb").write(client.campaigns.report(campaign_id))
+        """
+        return self._client.call(
+            "GET", f"/v1/broadcasts/{q(campaign_id)}/report", query={"format": format, "tz": tz}, response="bytes"
+        )
+
+    def from_template(self, template_id: str) -> Dict[str, Any]:
+        """A saved template's subject and HTML (layout included), to start a campaign from.
+
+        ``unknownFields`` lists merge tags no contact has. Pass ``template_id`` to
+        :meth:`create` to record where it came from.
+        """
+        return self._client.call("GET", f"/v1/broadcasts/from-template/{q(template_id)}")
 
     def preflight(
         self,
