@@ -26,7 +26,7 @@ from .resources.templates import Templates
 
 DEFAULT_BASE_URL = "https://api.quolle.com"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 
 
@@ -120,7 +120,8 @@ class Quolle:
         ``json`` is sent as a JSON body; ``form`` as multipart/form-data, where a
         value is a string field or a ``(filename, bytes, content_type)`` file.
         ``query`` becomes the query string (``None`` values are left out).
-        ``response="text"`` returns the raw body (e.g. CSV) instead of parsed JSON.
+        ``response="text"`` returns the raw body (e.g. CSV) instead of parsed JSON;
+        ``response="bytes"`` returns it as ``bytes`` (e.g. a PDF).
 
         Transient failures (HTTP 429 and 5xx, plus network errors) are retried
         with exponential backoff, honoring the ``Retry-After`` header on 429.
@@ -148,7 +149,11 @@ class Quolle:
         req_headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": content_type,
-            "Accept": "text/csv, text/plain, */*" if response == "text" else "application/json",
+            "Accept": (
+                "text/csv, text/plain, */*" if response == "text"
+                else "*/*" if response == "bytes"
+                else "application/json"
+            ),
             "User-Agent": f"quolle-python/{__version__}",
         }
         if headers:
@@ -170,7 +175,10 @@ class Quolle:
             req = urllib.request.Request(url, data=data, headers=req_headers, method=method.upper())
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    raw = resp.read().decode("utf-8")
+                    raw_bytes = resp.read()
+                if response == "bytes":
+                    return raw_bytes
+                raw = raw_bytes.decode("utf-8")
                 if response == "text":
                     return raw
                 if not raw:
