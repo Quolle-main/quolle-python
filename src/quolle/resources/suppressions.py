@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, Literal, Optional, Sequence
 
 from ._util import q
 
@@ -35,6 +35,16 @@ class Suppressions:
     def create(self, email: str) -> Dict[str, Any]:
         """Stop mailing an address."""
         return self._client.call("POST", "/v1/suppressions", json={"email": email})
+
+    def create_many(self, emails: Sequence[str]) -> Dict[str, Any]:
+        """Suppress up to 100 addresses: ``{"suppressed", "data"}``. One already
+        suppressed keeps its reason."""
+        return self._client.call("POST", "/v1/suppressions/batch", json={"emails": list(emails)})
+
+    def remove_many(self, emails: Sequence[str]) -> Dict[str, Any]:
+        """Remove up to 100 addresses, each by the same rules as :meth:`remove`:
+        ``{"removed": [...], "failed": [{"email", "code", "error"}]}``."""
+        return self._client.call("POST", "/v1/suppressions/batch/remove", json={"emails": list(emails)})
 
     def remove(self, email: str) -> Dict[str, Any]:
         """Mail an address again. Refused for complaints and unsubscribes (only the

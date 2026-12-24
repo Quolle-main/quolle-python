@@ -23,10 +23,11 @@ from .resources.blocklist import Blocklist
 from .resources.campaigns import Campaigns
 from .resources.automations import Automations
 from .resources.templates import Templates
+from .resources.request_logs import RequestLogs
 
 DEFAULT_BASE_URL = "https://api.quolle.com"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 
 
@@ -67,7 +68,7 @@ class Quolle:
         self.timeout = timeout
         self.max_retries = max_retries
 
-        #: Email operations (send, send_batch, get, cancel).
+        #: Email operations (send, send_batch, get, cancel, reschedule, attachments, share).
         self.emails = Emails(self)
         #: Webhook signature verification and endpoint management.
         self.webhooks = Webhooks(self)
@@ -75,7 +76,7 @@ class Quolle:
         self.domains = Domains(self)
         #: API keys (needs a full-access key).
         self.api_keys = ApiKeys(self)
-        #: Contacts on lists, CSV import; lists are ``contacts.lists``.
+        #: Contacts, by id or address; lists are ``contacts.lists``.
         self.contacts = Contacts(self)
         #: Saved audience rules.
         self.segments = Segments(self)
@@ -91,6 +92,8 @@ class Quolle:
         self.automations = Automations(self)
         #: Email templates.
         self.templates = Templates(self)
+        #: Every request made with your API keys in the last 30 days.
+        self.request_logs = RequestLogs(self)
 
     # -- Internal request helper ------------------------------------------------
 

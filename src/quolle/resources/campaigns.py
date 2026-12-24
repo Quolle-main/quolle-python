@@ -30,6 +30,13 @@ def _message(
     }
 
 
+def _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id) -> Dict[str, Any]:
+    return {
+        **body(**{"from": from_}, subject=subject, html=html),
+        **nullable(name=name, listId=list_id, replyTo=reply_to, topicId=topic_id, segmentId=segment_id, templateId=template_id),
+    }
+
+
 class Campaigns:
     """Campaigns to a contact list (``client.campaigns``). They need a marketing plan
     and an approved account. Unsubscribed, bounced and complained addresses, and
@@ -38,9 +45,79 @@ class Campaigns:
     def __init__(self, client: "Quolle") -> None:
         self._client = client
 
-    def list(self) -> List[Dict[str, Any]]:
-        """Campaigns, newest first, with delivery and engagement counts."""
-        return self._client.call("GET", "/v1/broadcasts").get("broadcasts", [])
+    def list(
+        self, *, limit: Optional[int] = None, after: Optional[str] = None, before: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Campaigns, newest first, with delivery and engagement counts (50 by
+        default; :meth:`list_page` also gives ``has_more``)."""
+        return self.list_page(limit=limit, after=after, before=before).get("broadcasts", [])
+
+    def list_page(
+        self, *, limit: Optional[int] = None, after: Optional[str] = None, before: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """One page: ``{"broadcasts", "has_more"}``. ``limit`` up to 100; pass the
+        last id as ``after`` for the next page."""
+        return self._client.call("GET", "/v1/broadcasts", query={"limit": limit, "after": after, "before": before})
+
+    # -- Drafts ---------------------------------------------------------------
+
+    def create_draft(
+        self,
+        *,
+        name: Any = UNSET,
+        list_id: Any = UNSET,
+        from_: Optional[str] = None,
+        reply_to: Any = UNSET,
+        subject: Optional[str] = None,
+        html: Optional[str] = None,
+        topic_id: Any = UNSET,
+        segment_id: Any = UNSET,
+        template_id: Any = UNSET,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Save a campaign without sending it. Every field is optional; send it later
+        with :meth:`send_draft`. ``get(id)["draft"]`` reads it back."""
+        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id)
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._client.call("POST", "/v1/broadcasts/drafts", json=payload, headers=headers).get("draft", {})
+
+    def update_draft(
+        self,
+        campaign_id: str,
+        *,
+        name: Any = UNSET,
+        list_id: Any = UNSET,
+        from_: Optional[str] = None,
+        reply_to: Any = UNSET,
+        subject: Optional[str] = None,
+        html: Optional[str] = None,
+        topic_id: Any = UNSET,
+        segment_id: Any = UNSET,
+        template_id: Any = UNSET,
+    ) -> Dict[str, Any]:
+        """Change a draft: only the fields passed; ``None`` clears one. 409 once it
+        isn't a draft."""
+        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id)
+        return self._client.call("PATCH", f"/v1/broadcasts/{q(campaign_id)}", json=payload).get("draft", {})
+
+    def duplicate(self, campaign_id: str) -> Dict[str, Any]:
+        """Copy any campaign, sent or not, into a new draft."""
+        return self._client.call("POST", f"/v1/broadcasts/{q(campaign_id)}/duplicate").get("draft", {})
+
+    def delete_draft(self, campaign_id: str) -> Dict[str, Any]:
+        """Delete a draft: ``{"id", "deleted"}``. A campaign that was scheduled or sent
+        keeps its history (409); cancel it instead."""
+        return self._client.call("DELETE", f"/v1/broadcasts/{q(campaign_id)}")
+
+    def send_draft(
+        self, campaign_id: str, *, scheduled_at: Optional[str] = None, idempotency_key: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Send a draft now, or at ``scheduled_at``. Same checks as :meth:`create`; an
+        incomplete draft gets 400 naming the missing ``fields`` and stays a draft."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._client.call(
+            "POST", f"/v1/broadcasts/{q(campaign_id)}/send", json=body(scheduledAt=scheduled_at), headers=headers
+        )
 
     def create(
         self,
