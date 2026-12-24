@@ -375,3 +375,124 @@ def test_a_refused_resume_says_why(server):
     with pytest.raises(QuolleError) as err:
         server.client.campaigns.resume("b1")
     assert (err.value.code, err.value.status_code) == ("subscription_past_due", 402)
+
+
+def test_email_additions(calls):
+    from datetime import datetime, timezone
+
+    c = client()
+    c.emails.send(
+        from_="a@acme.com", to="b@x.com", subject="Hi", html="<p>Hi</p>",
+        cc=["c@x.com"], bcc="d@x.com", reply_to=("r1@acme.com", "r2@acme.com"),
+        headers={"X-Ref": "1"}, topic_id="t1",
+    )
+    c.emails.reschedule("e1", datetime(2027, 1, 2, 3, 4, 5, tzinfo=timezone.utc))
+    c.emails.attachments("e1")
+    c.emails.share("e1", expires_in_hours=4)
+    c.emails.share("e1")
+    assert [x["line"] for x in calls] == [
+        "POST /v1/emails/send",
+        "PATCH /v1/emails/e1",
+        "GET /v1/emails/e1/attachments",
+        "POST /v1/emails/e1/share",
+        "POST /v1/emails/e1/share",
+    ]
+    sent = calls[0]["body"]
+    assert sent["cc"] == ["c@x.com"] and sent["bcc"] == "d@x.com"
+    assert sent["replyTo"] == ["r1@acme.com", "r2@acme.com"]
+    assert sent["headers"] == {"X-Ref": "1"} and sent["topicId"] == "t1"
+    assert calls[1]["body"] == {"scheduledAt": "2027-01-02T03:04:05+00:00"}
+    assert calls[3]["body"] == {"expiresInHours": 4}
+    assert calls[4]["body"] == {}
+
+
+def test_keys_templates_suppressions_domains_additions(calls):
+    c = client()
+    c.api_keys.rename("k1", "Staging")
+    assert c.templates.publish("tp1")["id"] == "tp1"
+    c.templates.duplicate("tp1", slug="welcome-v2")
+    c.suppressions.create_many(["a@x.com", "b@x.com"])
+    c.suppressions.remove_many(["a@x.com"])
+    c.domains.records("d1")
+    c.domains.records("d1", check=True)
+    assert [x["line"] for x in calls] == [
+        "PATCH /v1/keys/k1",
+        "POST /v1/templates/tp1/publish",
+        "POST /v1/templates/tp1/duplicate",
+        "POST /v1/suppressions/batch",
+        "POST /v1/suppressions/batch/remove",
+        "GET /v1/domains/d1/records",
+        "GET /v1/domains/d1/records?check=true",
+    ]
+    assert calls[0]["body"] == {"name": "Staging"}
+    assert calls[2]["body"] == {"slug": "welcome-v2"}
+    assert calls[3]["body"] == {"emails": ["a@x.com", "b@x.com"]}
+
+
+def test_campaign_drafts_and_paging(calls):
+    c = client()
+    assert c.campaigns.list(limit=10, after="b0") == [{"id": "b1"}]
+    c.campaigns.create_draft(name="Feb", list_id="l1", idempotency_key="k-1")
+    c.campaigns.update_draft("b1", subject="Hello", segment_id=None)
+    c.campaigns.duplicate("b1")
+    c.campaigns.send_draft("b1", scheduled_at="2027-01-02T09:00:00Z", idempotency_key="k-2")
+    c.campaigns.send_draft("b1")
+    c.campaigns.delete_draft("b1")
+    assert [x["line"] for x in calls] == [
+        "GET /v1/broadcasts?limit=10&after=b0",
+        "POST /v1/broadcasts/drafts",
+        "PATCH /v1/broadcasts/b1",
+        "POST /v1/broadcasts/b1/duplicate",
+        "POST /v1/broadcasts/b1/send",
+        "POST /v1/broadcasts/b1/send",
+        "DELETE /v1/broadcasts/b1",
+    ]
+    assert calls[1]["body"] == {"name": "Feb", "listId": "l1"}
+    assert calls[1]["headers"]["idempotency-key"] == "k-1"
+    assert calls[2]["body"] == {"subject": "Hello", "segmentId": None}
+    assert calls[4]["body"] == {"scheduledAt": "2027-01-02T09:00:00Z"}
+    assert calls[4]["headers"]["idempotency-key"] == "k-2"
+    assert calls[5]["body"] == {}
+
+
+def test_account_contacts_properties_imports_request_logs(calls):
+    c = client()
+    c.contacts.list_all(email="ada", unsubscribed=False, limit=50)
+    c.contacts.retrieve("ada@x.com")
+    c.contacts.add("ada@x.com", list_ids=["l1", "l2"])
+    c.contacts.update("c1", metadata={"plan": None}, unsubscribed=True, phone=None)
+    c.contacts.add_to_list("c1", "l1")
+    c.contacts.remove_from_list("c1", "l1")
+    c.contacts.segments("c1")
+    c.contacts.delete("c1")
+    c.contacts.list("l1", after="c9", limit=20)
+    c.contacts.properties.list()
+    c.contacts.properties.create("plan", "string")
+    c.contacts.properties.update("p1", description="Billing plan")
+    c.contacts.properties.remove("p1")
+    c.contacts.imports.list(limit=5)
+    c.contacts.imports.get("i1")
+    c.request_logs.list(status="4xx", method="POST", api_key_id="k1")
+    c.request_logs.get("req1")
+    assert [x["line"] for x in calls] == [
+        "GET /v1/contacts?email=ada&unsubscribed=false&limit=50",
+        "GET /v1/contacts/ada%40x.com",
+        "POST /v1/contacts",
+        "PATCH /v1/contacts/c1",
+        "POST /v1/contacts/c1/lists/l1",
+        "DELETE /v1/contacts/c1/lists/l1",
+        "GET /v1/contacts/c1/segments",
+        "DELETE /v1/contacts/c1",
+        "GET /v1/contacts/l1?limit=20&after=c9",
+        "GET /v1/contacts/properties",
+        "POST /v1/contacts/properties",
+        "PATCH /v1/contacts/properties/p1",
+        "DELETE /v1/contacts/properties/p1",
+        "GET /v1/contacts/imports?limit=5",
+        "GET /v1/contacts/imports/i1",
+        "GET /v1/request-logs?status=4xx&method=POST&apiKeyId=k1",
+        "GET /v1/request-logs/req1",
+    ]
+    assert calls[2]["body"] == {"email": "ada@x.com", "listIds": ["l1", "l2"]}
+    assert calls[3]["body"] == {"phone": None, "metadata": {"plan": None}, "unsubscribed": True}
+    assert calls[10]["body"] == {"key": "plan", "type": "string"}

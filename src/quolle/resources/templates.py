@@ -63,6 +63,17 @@ class Templates:
     def remove(self, template_id: str) -> Dict[str, Any]:
         return self._client.call("DELETE", f"/v1/templates/{q(template_id)}")
 
+    def publish(self, template_id: str) -> Dict[str, Any]:
+        """Publish a draft so it can be sent. Changes nothing else and writes no version."""
+        return self._client.call("POST", f"/v1/templates/{q(template_id)}/publish").get("template", {})
+
+    def duplicate(self, template_id: str, *, slug: Optional[str] = None, name: Optional[str] = None) -> Dict[str, Any]:
+        """Copy a template as a draft with its own history. ``slug`` defaults to the
+        original's plus ``-copy``, ``name`` to the original's plus "(copy)"."""
+        return self._client.call(
+            "POST", f"/v1/templates/{q(template_id)}/duplicate", json=body(slug=slug, name=name)
+        ).get("template", {})
+
     def versions(self, template_id: str) -> List[Dict[str, Any]]:
         """Version history, newest first."""
         return self._client.call("GET", f"/v1/templates/{q(template_id)}/versions").get("versions", [])

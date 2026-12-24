@@ -41,6 +41,10 @@ class ApiKeys:
             body["expiresInDays"] = expires_in_days
         return self._client.request("POST", "/v1/keys", body)
 
+    def rename(self, key_id: str, name: str) -> Dict[str, Any]:
+        """Rename a key: ``{"id", "name"}``. Only the name changes; the key keeps working."""
+        return self._client.call("PATCH", f"/v1/keys/{_urlquote(str(key_id), safe='')}", json={"name": name})
+
     def remove(self, key_id: str) -> Dict[str, Any]:
         """Revoke a key. Requests made with it fail from now on."""
         return self._client.request("DELETE", f"/v1/keys/{_urlquote(str(key_id), safe='')}")

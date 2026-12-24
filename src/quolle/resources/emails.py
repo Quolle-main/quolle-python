@@ -11,6 +11,8 @@ def _quote(email_id: str) -> str:
     return _urlquote(str(email_id), safe="")
 
 if TYPE_CHECKING:  # pragma: no cover
+    from datetime import datetime
+
     from ..client import Quolle
 
 Recipient = Union[str, Sequence[str]]
@@ -59,11 +61,16 @@ def _build_payload(
     text: Optional[str] = None,
     template: Optional[str] = None,
     variables: Optional[Dict[str, Any]] = None,
-    reply_to: Optional[str] = None,
+    reply_to: Optional[Recipient] = None,
     scheduled_at: Optional[str] = None,
     attachments: Optional[List[Dict[str, Any]]] = None,
     metadata: Optional[Dict[str, Any]] = None,
     message_type: Optional[str] = None,
+    *,
+    cc: Optional[Recipient] = None,
+    bcc: Optional[Recipient] = None,
+    headers: Optional[Dict[str, str]] = None,
+    topic_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     # ``from`` is a Python keyword, so the SDK accepts ``from_`` and maps it.
     payload: Dict[str, Any] = {"from": from_, "to": list(to) if not isinstance(to, str) else to}
@@ -78,7 +85,15 @@ def _build_payload(
     if variables is not None:
         payload["variables"] = variables
     if reply_to is not None:
-        payload["replyTo"] = reply_to
+        payload["replyTo"] = reply_to if isinstance(reply_to, str) else list(reply_to)
+    if cc is not None:
+        payload["cc"] = cc if isinstance(cc, str) else list(cc)
+    if bcc is not None:
+        payload["bcc"] = bcc if isinstance(bcc, str) else list(bcc)
+    if headers is not None:
+        payload["headers"] = dict(headers)
+    if topic_id is not None:
+        payload["topicId"] = topic_id
     if scheduled_at is not None:
         payload["scheduledAt"] = scheduled_at
     if attachments is not None:
@@ -107,12 +122,17 @@ class Emails:
         text: Optional[str] = None,
         template: Optional[str] = None,
         variables: Optional[Dict[str, Any]] = None,
-        reply_to: Optional[str] = None,
+        reply_to: Optional[Recipient] = None,
         scheduled_at: Optional[str] = None,
         attachments: Optional[List[Dict[str, Any]]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
         message_type: Optional[str] = None,
+        *,
+        cc: Optional[Recipient] = None,
+        bcc: Optional[Recipient] = None,
+        headers: Optional[Dict[str, str]] = None,
+        topic_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Queue an email for immediate or scheduled delivery.
 
@@ -131,10 +151,17 @@ class Emails:
         ``message_type`` is ``"transactional"`` (the default) or ``"marketing"``.
         Marketing mail gets one-click unsubscribe headers and a footer link, and
         honours unsubscribes; transactional mail never does.
+
+        ``cc`` and ``bcc`` take an address or a list; ``to``, ``cc`` and ``bcc``
+        together take at most 50. ``reply_to`` takes one address or up to 10.
+        ``headers`` adds up to 12 of your own email headers (printable ASCII
+        values, 1-995 characters). ``topic_id`` skips contacts who opted out of
+        that topic.
         """
         payload = _build_payload(
             from_, to, subject, html, text, template, variables,
             reply_to, scheduled_at, attachments, metadata, message_type,
+            cc=cc, bcc=bcc, headers=headers, topic_id=topic_id,
         )
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._client.request("POST", "/v1/emails/send", payload, headers)
@@ -162,3 +189,25 @@ class Emails:
     def cancel(self, email_id: str) -> Dict[str, Any]:
         """Cancel a scheduled email that has not yet been sent."""
         return self._client.request("DELETE", f"/v1/emails/{_quote(email_id)}/cancel")
+
+    def reschedule(self, email_id: str, scheduled_at: Union[str, "datetime"]) -> Dict[str, Any]:
+        """Move a scheduled email to another time: ``{"id", "scheduledAt", "status"}``.
+
+        ``scheduled_at`` is an ISO 8601 string with an offset or ``Z``, or an
+        aware ``datetime``. Same rules as scheduling: in the future, at most 90
+        days ahead. Only a ``scheduled`` email can be moved (409 otherwise).
+        """
+        when = scheduled_at if isinstance(scheduled_at, str) else scheduled_at.isoformat()
+        return self._client.call("PATCH", f"/v1/emails/{_quote(email_id)}", json={"scheduledAt": when})
+
+    def attachments(self, email_id: str) -> List[Dict[str, Any]]:
+        """What the email carried: ``filename``, ``contentType``, ``size``. Quolle
+        keeps the record, not the files."""
+        return self._client.call("GET", f"/v1/emails/{_quote(email_id)}/attachments").get("attachments", [])
+
+    def share(self, email_id: str, *, expires_in_hours: Optional[int] = None) -> Dict[str, Any]:
+        """A link that shows the email as sent, without account access:
+        ``{"url", "expiresAt"}``. Lasts 24 hours unless ``expires_in_hours``
+        (1-168) says otherwise, and can't be withdrawn early."""
+        payload = {"expiresInHours": expires_in_hours} if expires_in_hours is not None else {}
+        return self._client.call("POST", f"/v1/emails/{_quote(email_id)}/share", json=payload)

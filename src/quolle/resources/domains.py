@@ -31,9 +31,12 @@ class Domains:
         """One domain by id."""
         return self._client.request("GET", f"/v1/domains/{_q(domain_id)}").get("domain", {})
 
-    def records(self, domain_id: str) -> Dict[str, Any]:
-        """The DNS records to publish, and which of them are found."""
-        return self._client.request("GET", f"/v1/domains/{_q(domain_id)}/records")
+    def records(self, domain_id: str, *, check: bool = False) -> Dict[str, Any]:
+        """The DNS records to publish. With ``check=True`` each record also carries
+        its DNS ``status`` (ok, missing or wrong) and the value ``found``. While
+        another account holds the domain, the answer has a ``claim`` note."""
+        query = {"check": "true"} if check else None
+        return self._client.call("GET", f"/v1/domains/{_q(domain_id)}/records", query=query)
 
     def verify(self, domain_id: str) -> Dict[str, Any]:
         """Check DNS again now instead of waiting for the next automatic check."""
