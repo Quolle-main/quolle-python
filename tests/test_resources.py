@@ -17,6 +17,8 @@ ANSWER = {
     "lists": [{"id": "l1", "contactCount": 3}], "segments": [], "topics": [], "broadcasts": [{"id": "b1"}],
     "runs": [{"id": "run1"}], "templates": [], "template": {"id": "tp1", "slug": "welcome"},
     "versions": [{"id": "v1"}], "version": {"id": "v1", "body": "<p/>"},
+    "data": [{"id": "x1"}], "has_more": True, "purchase": {"orderId": "1001"}, "duplicate": False,
+    "offer": {"id": "of_1"}, "code": {"code": "XMAS-7KQ2MP4D", "valid": True},
 }
 
 
@@ -496,3 +498,58 @@ def test_account_contacts_properties_imports_request_logs(calls):
     assert calls[2]["body"] == {"email": "ada@x.com", "listIds": ["l1", "l2"]}
     assert calls[3]["body"] == {"phone": None, "metadata": {"plan": None}, "unsubscribed": True}
     assert calls[10]["body"] == {"key": "plan", "type": "string"}
+
+
+def test_purchases(calls):
+    q = client()
+    r = q.purchases.report("1001", 15000, email="ada@acme.com", currency="NGN", code="XMAS-7KQ2MP4D")
+    assert r["duplicate"] is False
+    page = q.purchases.list(campaign_id="bc_1", limit=10)
+    assert page == {"data": [{"id": "x1"}], "has_more": True}
+    assert q.purchases.get("order #7")["orderId"] == "1001"
+    q.purchases.refund("1001")
+    assert [c["line"] for c in calls] == [
+        "POST /v1/purchases",
+        "GET /v1/purchases?campaignId=bc_1&limit=10",
+        "GET /v1/purchases/order%20%237",
+        "POST /v1/purchases/1001/refund",
+    ]
+    assert calls[0]["body"] == {
+        "orderId": "1001", "amount": 15000, "email": "ada@acme.com", "currency": "NGN", "code": "XMAS-7KQ2MP4D"
+    }
+
+
+def test_offers(calls):
+    q = client()
+    q.offers.create("Xmas", "generated", prefix="XMAS", expires_at="2026-12-31T23:59:59Z")
+    assert q.offers.list(include_archived=True) == [{"id": "x1"}]
+    assert q.offers.get("of_1")["id"] == "of_1"
+    q.offers.update("of_1", archived=True, expires_at=None)
+    q.offers.upload_codes("of_1", ["A1B2C3", "D4E5F6"])
+    assert q.offers.list_codes("of_1", status="available", limit=100)["has_more"] is True
+    assert q.offers.check_code(" xmas-7kq2mp4d ")["valid"] is True
+    q.offers.redeem_code("XMAS-7KQ2MP4D", order_id="1001")
+    assert [c["line"] for c in calls] == [
+        "POST /v1/offers",
+        "GET /v1/offers?includeArchived=true",
+        "GET /v1/offers/of_1",
+        "PATCH /v1/offers/of_1",
+        "POST /v1/offers/of_1/codes",
+        "GET /v1/offers/of_1/codes?status=available&limit=100",
+        "GET /v1/offers/codes/xmas-7kq2mp4d",
+        "POST /v1/offers/codes/XMAS-7KQ2MP4D/redeem",
+    ]
+    assert calls[0]["body"] == {"name": "Xmas", "kind": "generated", "prefix": "XMAS", "expiresAt": "2026-12-31T23:59:59Z"}
+    assert calls[3]["body"] == {"archived": True, "expiresAt": None}
+    assert calls[4]["body"] == {"codes": ["A1B2C3", "D4E5F6"]}
+    assert calls[7]["body"] == {"orderId": "1001"}
+
+
+def test_campaign_offer(calls):
+    q = client()
+    q.campaigns.create("l1", "a@acme.com", "Gift", "<p>{{offerCode}}</p>", offer_id="of_1")
+    q.campaigns.create_draft(offer_id="of_1")
+    q.campaigns.update_draft("bc_1", offer_id=None)
+    assert calls[0]["body"]["offerId"] == "of_1"
+    assert calls[1]["body"] == {"offerId": "of_1"}
+    assert calls[2]["body"] == {"offerId": None}
