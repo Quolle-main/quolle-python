@@ -337,6 +337,40 @@ quolle.campaigns.resume(campaign_id)   # re-checks the plan, limits and domain, 
 
 If a reason still stands, `resume` raises `QuolleError` with its `code` (e.g. `subscription_past_due`). A campaign Quolle held (spam complaints, bounces, a failed test batch) has `resumable` false: contact support, or `cancel` it to skip the rest.
 
+## Offers and purchases
+
+Give every person in a campaign their own coupon code, tell Quolle about your orders, and each campaign's report shows what it earned.
+
+```python
+# Quolle makes a unique code per recipient: XMAS-7KQ2MP4D
+offer = client.offers.create(
+    "Christmas gift", "generated",
+    description="15% off your next order", prefix="XMAS", expires_at="2026-12-31T23:59:59+01:00",
+)["offer"]
+
+# Or hand out your own codes, one per recipient
+own = client.offers.create("Free delivery", "uploaded", codes=["SHIP-001", "SHIP-002"])["offer"]
+client.offers.upload_codes(own["id"], more_codes)
+
+# Each recipient's email shows their code where you put {{offerCode}}
+client.campaigns.create(list_id, "news@acme.com", "A gift for you", "<p>Your code: {{offerCode}}</p>", offer_id=offer["id"])
+
+# At checkout
+check = client.offers.check_code("XMAS-7KQ2MP4D")   # valid, reason, email, campaignId, ...
+if check["valid"]:
+    client.offers.redeem_code(check["code"], order_id="1001")
+
+# Report each paid order. Safe to retry: the same order id is recorded once.
+r = client.purchases.report("1001", 15000, email="ada@example.com", currency="NGN", code="XMAS-7KQ2MP4D")
+print(r["purchase"]["campaignId"], r["purchase"]["attributedBy"], r["duplicate"])
+
+print(client.campaigns.get(campaign_id)["revenue"])   # purchases, buyers, revenue per currency, conversionRate
+client.purchases.list(campaign_id=campaign_id)
+client.purchases.refund("1001")   # comes off revenue
+```
+
+A purchase counts for the campaign whose coupon code was used, otherwise for the last campaign the buyer clicked in the 7 days before buying.
+
 ## Automations
 
 ```python

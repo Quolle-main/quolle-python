@@ -18,6 +18,8 @@ from .resources.api_keys import ApiKeys
 from .resources.contacts import Contacts
 from .resources.segments import Segments
 from .resources.topics import Topics
+from .resources.purchases import Purchases
+from .resources.offers import Offers
 from .resources.suppressions import Suppressions
 from .resources.blocklist import Blocklist
 from .resources.campaigns import Campaigns
@@ -27,7 +29,7 @@ from .resources.request_logs import RequestLogs
 
 DEFAULT_BASE_URL = "https://api.quolle.com"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 
 
@@ -82,6 +84,8 @@ class Quolle:
         self.segments = Segments(self)
         #: Kinds of mail a contact can opt out of one at a time.
         self.topics = Topics(self)
+        self.purchases = Purchases(self)
+        self.offers = Offers(self)
         #: Addresses Quolle won't mail.
         self.suppressions = Suppressions(self)
         #: Addresses and domains you never want to mail.

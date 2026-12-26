@@ -30,10 +30,20 @@ def _message(
     }
 
 
-def _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id) -> Dict[str, Any]:
+def _draft_fields(
+    name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id, offer_id=UNSET
+) -> Dict[str, Any]:
     return {
         **body(**{"from": from_}, subject=subject, html=html),
-        **nullable(name=name, listId=list_id, replyTo=reply_to, topicId=topic_id, segmentId=segment_id, templateId=template_id),
+        **nullable(
+            name=name,
+            listId=list_id,
+            replyTo=reply_to,
+            topicId=topic_id,
+            segmentId=segment_id,
+            templateId=template_id,
+            offerId=offer_id,
+        ),
     }
 
 
@@ -73,11 +83,12 @@ class Campaigns:
         topic_id: Any = UNSET,
         segment_id: Any = UNSET,
         template_id: Any = UNSET,
+        offer_id: Any = UNSET,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Save a campaign without sending it. Every field is optional; send it later
         with :meth:`send_draft`. ``get(id)["draft"]`` reads it back."""
-        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id)
+        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id, offer_id)
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._client.call("POST", "/v1/broadcasts/drafts", json=payload, headers=headers).get("draft", {})
 
@@ -94,10 +105,11 @@ class Campaigns:
         topic_id: Any = UNSET,
         segment_id: Any = UNSET,
         template_id: Any = UNSET,
+        offer_id: Any = UNSET,
     ) -> Dict[str, Any]:
         """Change a draft: only the fields passed; ``None`` clears one. 409 once it
         isn't a draft."""
-        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id)
+        payload = _draft_fields(name, list_id, from_, reply_to, subject, html, topic_id, segment_id, template_id, offer_id)
         return self._client.call("PATCH", f"/v1/broadcasts/{q(campaign_id)}", json=payload).get("draft", {})
 
     def duplicate(self, campaign_id: str) -> Dict[str, Any]:
@@ -132,6 +144,7 @@ class Campaigns:
         segment_id: Any = UNSET,
         scheduled_at: Optional[str] = None,
         template_id: Optional[str] = None,
+        offer_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Send a campaign now, or at ``scheduled_at`` (ISO 8601).
@@ -139,14 +152,18 @@ class Campaigns:
         ``topic_id`` leaves out people who opted out of that topic; ``segment_id``
         sends only to the list's contacts matching that segment. ``template_id``
         records the saved template it started from (see :meth:`from_template`);
-        the ``html`` passed is what's sent. Pass ``idempotency_key`` so a retried
-        call can't send it twice.
+        the ``html`` passed is what's sent. ``offer_id`` gives each recipient their
+        own coupon code from that offer, shown where the message has
+        ``{{offerCode}}``. Pass ``idempotency_key`` so a retried call can't send it
+        twice.
         """
         payload = _message(list_id, from_, subject, html, name, reply_to, topic_id, segment_id)
         if scheduled_at is not None:
             payload["scheduledAt"] = scheduled_at
         if template_id is not None:
             payload["templateId"] = template_id
+        if offer_id is not None:
+            payload["offerId"] = offer_id
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._client.call("POST", "/v1/broadcasts", json=payload, headers=headers)
 
@@ -156,6 +173,8 @@ class Campaigns:
         ``hold`` (also on :meth:`list`) says why a campaign is held, or why a due
         scheduled one is waiting: ``{"code", "message", "resumable"}``, else None.
         ``sourceTemplate`` is the saved template it started from, if any.
+        ``offer`` is its coupon offer, and ``revenue`` what it earned:
+        ``{"purchases", "buyers", "revenue": [{"currency", "amount"}], "conversionRate", ...}``.
         """
         return self._client.call("GET", f"/v1/broadcasts/{q(campaign_id)}")
 
